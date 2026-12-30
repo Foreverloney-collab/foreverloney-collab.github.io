@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Snake 3D</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-180.png">
+    <meta name="theme-color" content="#0a0f0a">
+    <!-- script.js must be last, because it starts the game. -->
+    <script src="babylon.js" defer></script>
+    <script src="levels.js" defer></script>
+    <script src="terrain.js" defer></script>
+    <script src="scenery.js" defer></script>
+    <script src="picture.js" defer></script>
+    <script src="effects.js" defer></script>
+    <script src="sounds.js" defer></script>
+    <script src="gauge.js" defer></script>
+    <script src="touch.js" defer></script>
+    <script src="graphics.js" defer></script>
+    <script src="version.js" defer></script>
+    <script src="app.js" defer></script>
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <main class="game">
+      <div class="top">
+        <h1>Snake 3D</h1>
+
+        <div class="scores">
+          <p>Score <span id="score">0</span></p>
+          <p id="badge" class="badge">Best <span id="best">0</span></p>
+        </div>
+
+        <!-- Only shown on phones. touch.js uses it. -->
+        <button id="pause" type="button" hidden>Pause</button>
+      </div>
+
+      <!-- script.js puts a button here for each level. -->
+      <div id="levels" role="group" aria-label="Levels"></div>
+
+      <div id="stage">
+        <!-- picture.js draws the whole game here. -->
+        <canvas id="picture" role="img" aria-label="Snake game board"></canvas>
+
+        <!-- effects.js fills these for about a second when the snake speeds up. -->
+        <div id="effect" aria-hidden="true"></div>
+        <p id="speed-text" class="speed-text" role="status"></p>
+
+        <!-- The countdown of the boost after a golden apple. script.js fills it. -->
+        <p id="boost" aria-hidden="true"></p>
+
+        <!-- Only on phones: says that there is a pause, and counts down after it. -->
+        <p id="count" aria-hidden="true" hidden></p>
+
+        <!-- The start screen, and the panel at the end of a game. script.js fills it. -->
+        <div id="panel" role="group" aria-labelledby="panel-title" hidden>
+          <h2 id="panel-title"></h2>
+          <p id="panel-text"></p>
+          <p id="panel-scores"></p>
+          <p id="panel-news"></p>
+          <div class="choices">
+            <button id="play" type="button"></button>
+            <!-- Only on phones, and only where the game can be installed. See app.js. -->
+            <button id="install" type="button" hidden>Install</button>
+            <!-- Only when a new version is saved and waits. See app.js. -->
+            <button id="update" type="button" hidden>Update ready</button>
+          </div>
+          <p id="about"><span id="version"></span></p>
+        </div>
+      </div>
+
+      <!-- Only shown if the browser cannot draw in 3D. -->
+      <p id="no-picture" role="alert" hidden>
+        The 3D picture could not start. Turn on "graphics acceleration" in your browser's settings,
+        or try another browser. Also check that babylon.js is still in the game's folder.
+      </p>
+
+      <p id="message" role="status"></p>
+
+      <div class="buttons">
+        <button id="restart" type="button">Restart</button>
+        <!-- sounds.js writes on this button if the sound is on. -->
+        <button id="mute" type="button"></button>
+      </div>
+    </main>
+
+    <!-- How to install the game, with pictures. app.js fills it. -->
+    <dialog id="install-help" aria-labelledby="install-title">
+      <h2 id="install-title" tabindex="-1" autofocus>Install Snake 3D</h2>
+      <ol id="install-steps"></ol>
+      <p id="install-note"></p>
+      <button id="install-close" type="button">Close</button>
+    </dialog>
+  </body>
+</html>

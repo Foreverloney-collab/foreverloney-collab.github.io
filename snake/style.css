@@ -1,0 +1,1141 @@
+* {
+  box-sizing: border-box;
+}
+
+/* This background is for the first level. script.js changes it for the other levels, to the
+   same colour that picture.js uses around the board. */
+body {
+  margin: 0;
+  padding: 8px 16px;
+  background: #0a0f0a;
+  color: #7dff7d;
+  font-family: "Courier New", monospace;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 1.5;
+}
+
+/* --rest is how high everything except the picture is.
+   --board is how wide the board with its walls may be. It gets smaller in a low window, so
+   that the whole game fits without scrolling. 100cqw is the full width of .game: that is
+   what the container-type below is for. */
+.game {
+  --rest: 214px;
+  container-type: inline-size;
+}
+
+.game > * {
+  --board: min(100cqw, 1200px, max(240px, (100vh - var(--rest)) * 1.32));
+  max-width: 700px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.2;
+  letter-spacing: 4px;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.scores {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 24px;
+}
+
+.scores p {
+  margin: 0;
+}
+
+/* A raised badge. Its light top edge and dark bottom edge make it stand out. */
+.badge {
+  padding: 2px 12px;
+  border: 2px solid;
+  border-color: #6fe06f #2f8f2f #14501a #2f8f2f;
+  border-radius: 8px;
+  background: #123d18;
+  box-shadow: 0 3px 0 #0a2a0e, 0 0 14px rgba(125, 255, 125, 0.55);
+  color: #ffe27a;
+  text-shadow: 0 2px 2px #000;
+}
+
+/* script.js adds this class when the best score is beaten. The badge grows from its
+   right edge, so it never sticks out of the page. */
+.badge.beaten {
+  animation: bounce 400ms ease-out;
+  transform-origin: right center;
+}
+
+/* A copy of the scores, too faint to see. rehearseScores in script.js explains why. */
+.scores.rehearsal {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0.004;
+  pointer-events: none;
+}
+
+@keyframes bounce {
+  30% {
+    transform: scale(1.25);
+  }
+
+  60% {
+    transform: scale(0.95);
+  }
+
+  80% {
+    transform: scale(1.06);
+  }
+}
+
+#levels {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#levels button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 2px 0;
+  border-width: 2px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+/* The level that is being played. It also says "Playing". */
+#levels button[aria-current] {
+  border-color: #ffe27a;
+  background: #123d18;
+  color: #ffe27a;
+}
+
+#levels button:disabled {
+  border-style: dashed;
+  border-color: #6d7d6d;
+  background: none;
+  color: #a9b8a9;
+  opacity: 1;
+}
+
+/* A lock. The second, empty text is for screen readers: the button already says how to
+   open the level. */
+#levels button:disabled .number::before {
+  content: "\1F512\FE0E" / "";
+  margin-right: 3px;
+  line-height: 0; /* So that the lock does not make the button higher. */
+}
+
+#levels small {
+  display: block;
+  font-size: 11px;
+}
+
+/* The camera in picture.js sees the whole board if the picture is at least 1.32 times as
+   wide as it is high. Where the window has room, the picture is wider and shows more of the
+   scenery beside the board. The board stays as big.
+   --part is one hundredth of the height of the picture. The effect below uses it too.
+   The mask makes the edges fade into the page: --side is how far from the left and the
+   right. The board itself never fades.
+   The mouse cannot touch the picture, because there is nothing to click. */
+#stage {
+  --part: calc(var(--board) / 132);
+  position: relative;
+  width: min(100cqw, var(--board) * 2.2);
+  max-width: none;
+}
+
+#picture {
+  --side: calc((100% - var(--board)) * 0.4 + 6px);
+  display: block;
+  width: 100%;
+  height: calc(var(--board) / 1.32);
+  mask-image:
+    linear-gradient(to right, transparent, #000 var(--side), #000 calc(100% - var(--side)), transparent),
+    linear-gradient(transparent, #000 2.4%, #000 97.6%, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+/* With room for a lot of scenery, its corners fade too. */
+@container (min-width: 1100px) {
+  #picture {
+    mask-image:
+      radial-gradient(46% 56%, #000 103%, transparent 135%),
+      linear-gradient(to right, transparent, #000 var(--side), #000 calc(100% - var(--side)), transparent),
+      linear-gradient(transparent, #000 2.4%, #000 97.6%, transparent);
+  }
+}
+
+/* ---- The effect when the snake speeds up ----
+
+   effects.js puts the parts of the effect in #effect and removes them again. Its
+   movement is here too, except for the streaks and sparks. These animations always play, also
+   when Windows has its animation effects turned off. That was the user's choice. Each light
+   comes and goes once, so nothing flashes. */
+
+/* The effect lies over the picture, and goes on 80px above and below it, behind the texts
+   and the buttons. effects.js leaves the playing squares empty in everything that it paints. Do
+   not cut them out here, with a clip-path or a mask: the browser would have to do that again for
+   every image, and the game would drop some. */
+#effect {
+  position: absolute;
+  inset: -80px 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+/* Too faint to see. effects.js explains why. */
+.rehearsal #effect {
+  opacity: 0.004;
+}
+
+/* Without this, the browser draws the letters around it a bit differently all the time. */
+#effect:empty {
+  display: none;
+}
+
+.top,
+#levels,
+#message,
+.buttons {
+  position: relative;
+  z-index: 1; /* In front of the effect. */
+}
+
+/* They fit between the level buttons and the playing squares, at every size. */
+.speed-text,
+#boost {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  margin: 0;
+  border-radius: 6px;
+  color: var(--light);
+  font-size: calc(6px + 3.4 * var(--part));
+  line-height: calc(7px + 4 * var(--part));
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* The countdown of the boost, to the left of the text above. */
+#boost {
+  left: calc(50% - 34 * var(--part));
+  color: #ffd84a;
+}
+
+#boost:not(:empty) {
+  padding: 0 0.6em;
+  background: rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 10px #ffc93c;
+}
+
+/* Three flashes in the last second, together with the ticks. */
+#boost.ending {
+  animation: flash 333ms linear 3;
+}
+
+@keyframes flash {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+#boost.bonus {
+  animation: show-bonus 1300ms ease-out both;
+}
+
+@keyframes show-bonus {
+  70% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+#boost.held,
+#boost.paused {
+  animation-play-state: paused;
+}
+
+/* Between two speed-ups it is empty, and there is nothing to see. It is not hidden, because
+   then a screen reader could miss the new text. */
+.speed-text:not(:empty) {
+  padding: 0 0.7em;
+  animation: show-text 1200ms ease-out both;
+  background: rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 10px var(--light);
+}
+
+@keyframes show-text {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.6);
+  }
+
+  15%,
+  75% {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(-50%);
+  }
+}
+
+/* The ring, the streaks and the sparks are drawn on one canvas. effects.js moves them. */
+#effect canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The glowing edge. effects.js paints it once and gives it its size. No filters here: the
+   browser would have to work those out during the game. The margin puts it in the middle. */
+#effect .edge {
+  inset: -100vmax;
+  margin: auto;
+  --most: 0.8;
+  animation: light-up 1000ms ease-out both;
+}
+
+.strong #effect .edge {
+  --most: 1;
+}
+
+@keyframes light-up {
+  from,
+  to {
+    opacity: 0;
+  }
+
+  25% {
+    opacity: var(--most);
+  }
+}
+
+
+/* effects.js chooses how big it gets. Never more than 1.02: the margins of the page have no
+   room for more, and the hole in the effect (HOLE_CORNERS in effects.js) does not either. */
+.zooms #picture {
+  animation: zoom 900ms ease-in-out;
+}
+
+@keyframes zoom {
+  40% {
+    transform: scale(var(--zoom));
+  }
+}
+
+/* A few pixels and less than half a second, so that steering stays easy. */
+#stage.shakes {
+  animation: shake 450ms ease-out;
+}
+
+@keyframes shake {
+  12% {
+    transform: translate(var(--shake), calc(var(--shake) * -0.6));
+  }
+
+  30% {
+    transform: translate(calc(var(--shake) * -1), calc(var(--shake) * 0.5));
+  }
+
+  48% {
+    transform: translate(calc(var(--shake) * 0.7), calc(var(--shake) * 0.5));
+  }
+
+  66% {
+    transform: translate(calc(var(--shake) * -0.5), calc(var(--shake) * -0.3));
+  }
+
+  84% {
+    transform: translate(calc(var(--shake) * 0.25), 0);
+  }
+}
+
+/* In the rehearsal, the picture only moves by a hair, and only for a moment. */
+#stage.rehearsal,
+.rehearsal #picture {
+  animation-duration: 60ms;
+}
+
+.buttons {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* Always as wide, whatever it says. */
+#mute {
+  min-width: 9.5em;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+/* The start screen and the end of a game, in front of the board. Its sizes follow the board
+   (--part), but the letters never get too small to read. */
+#panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  max-width: calc(84 * var(--part));
+  padding: calc(3 * var(--part)) calc(5 * var(--part));
+  border: 2px solid #7dff7d;
+  border-radius: 14px;
+  background: rgba(4, 12, 6, 0.86);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 0 22px rgba(125, 255, 125, 0.3);
+  text-align: center;
+  text-wrap: balance;
+  transform: translate(-50%, -50%);
+}
+
+/* The start screen is on the near half of the board, so that the snake can be seen. */
+#panel.start {
+  top: auto;
+  bottom: 2.5%;
+  padding-top: calc(2 * var(--part));
+  padding-bottom: calc(2 * var(--part));
+  transform: translateX(-50%);
+}
+
+/* First the player sees what the snake hit. */
+#panel.end {
+  animation: show-panel 300ms 550ms ease-out both;
+}
+
+@keyframes show-panel {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.94);
+  }
+}
+
+#panel h2,
+#panel p {
+  margin: 0 0 calc(1.6 * var(--part));
+}
+
+#panel h2 {
+  color: #ffe27a;
+  font-size: max(16px, calc(5.4 * var(--part)));
+  line-height: 1.15;
+}
+
+#panel p {
+  font-size: clamp(12px, calc(2.4 * var(--part)), 19px);
+  line-height: 1.25;
+}
+
+#panel p:empty {
+  display: none;
+}
+
+#panel-scores span {
+  color: #fff;
+  font-size: 1.5em;
+}
+
+#panel #panel-news {
+  color: #ffe27a;
+}
+
+#play {
+  margin: 0 auto;
+  padding: clamp(2px, calc(1.2 * var(--part)), 9px) 24px;
+  border-radius: 8px;
+  background: #7dff7d;
+  color: #06140a;
+}
+
+#play:hover,
+#play:focus-visible {
+  background: #ffe27a;
+  outline: 2px solid #fff;
+}
+
+/* "Play", and next to it "Install" on a phone, or "Update ready". They stay next to each other, so that
+   the snake can be seen. In a small window, their texts get two lines. */
+.choices {
+  display: flex;
+  justify-content: center;
+  gap: clamp(6px, calc(2 * var(--part)), 10px);
+}
+
+#panel .choices button {
+  margin: 0;
+  padding-right: clamp(6px, calc(4 * var(--part)), 24px);
+  padding-left: clamp(6px, calc(4 * var(--part)), 24px);
+  font-size: clamp(13px, calc(5.6 * var(--part)), 16px);
+  line-height: 1.15;
+}
+
+#install,
+#update {
+  padding-top: clamp(2px, calc(1.2 * var(--part)), 9px);
+  padding-bottom: clamp(2px, calc(1.2 * var(--part)), 9px);
+  border-color: #ffe27a;
+  border-radius: 8px;
+  color: #ffe27a;
+}
+
+#panel #about {
+  margin: calc(1 * var(--part)) 0 0;
+  color: #b9d9b9;
+  font-size: clamp(12px, calc(1.9 * var(--part)), 14px);
+  line-height: 1.1;
+}
+
+#panel.end #about {
+  display: none;
+}
+
+/* The steps for installing. They scroll if the phone is too small for them. */
+#install-help {
+  width: min(400px, 100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  padding: 14px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 2px solid #7dff7d;
+  border-radius: 14px;
+  background: #06140a;
+  color: #e8ffe8;
+  font-family: system-ui, sans-serif;
+  font-weight: normal;
+  line-height: 1.35;
+  touch-action: pan-y;
+}
+
+#install-help::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+#install-help h2 {
+  margin: 0 0 10px;
+  color: #ffe27a;
+  font-size: 20px;
+}
+
+#install-help ol {
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+
+#install-help li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  counter-increment: step;
+}
+
+#install-help li::before {
+  flex: none;
+  width: 1em;
+  color: #ffe27a;
+  content: counter(step);
+  font-weight: bold;
+}
+
+#install-help li :is(svg, img) {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+#install-help svg {
+  padding: 8px;
+  background: #f2f4f7;
+  fill: none;
+  stroke: #1769e0;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+#install-help .dot {
+  fill: #333;
+  stroke: none;
+}
+
+#install-help .on {
+  fill: #34c759;
+  stroke: none;
+}
+
+#install-help .knob {
+  fill: #fff;
+  stroke: none;
+}
+
+#install-note {
+  margin: 0 0 12px;
+  color: #b9d9b9;
+  font-size: 14px;
+}
+
+#install-close {
+  min-height: 44px;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+#install-title {
+  outline: 0; /* It only has the focus so that the steps open at their top. */
+}
+
+/* Lying on its side: two steps next to each other. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #install-help {
+    width: min(620px, 100vw - 20px);
+  }
+
+  #install-help ol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 16px;
+  }
+
+  #install-help li {
+    margin-bottom: 6px;
+  }
+
+  #install-help h2 {
+    margin-bottom: 4px;
+  }
+
+  #install-note {
+    margin-bottom: 6px;
+  }
+}
+
+#no-picture {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 16px;
+  border: 2px solid #ffe27a;
+  color: #ffe27a;
+}
+
+/* Without this, the display above would win from the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
+/* Always as high as the longest message, so the page never moves. */
+#message {
+  min-height: 3em;
+  margin-top: 8px;
+  margin-bottom: 8px;
+  text-align: center;
+  text-wrap: balance; /* No single word on the last line. */
+}
+
+/* The hidden display of gauge.js, which F9 shows. */
+#gauge {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: min(300px, 100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: 8px;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  font-size: 12px;
+  contain: content;
+  pointer-events: none;
+  will-change: transform; /* On its own layer, so that a new text does not paint the game again. */
+}
+
+#gauge pre {
+  margin: 8px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+#gauge button {
+  padding: 4px 8px;
+  font-size: 12px;
+  pointer-events: auto;
+}
+
+@media (max-width: 740px) {
+  /* Hidden for the eye, but screen readers still read it. */
+  #levels .where {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 700px) {
+  .game {
+    --rest: 238px;
+  }
+
+  #message {
+    min-height: 4.5em;
+  }
+}
+
+/* Narrow windows: the scores go below the title, and the level buttons get three lines. */
+@media (max-width: 600px) {
+  body {
+    padding: 8px;
+  }
+
+  .game {
+    --rest: 326px;
+  }
+
+  .top {
+    display: block;
+  }
+
+  .scores {
+    margin-top: 8px;
+  }
+
+  #levels {
+    gap: 3px;
+  }
+
+  #levels button {
+    min-height: 56px;
+    border-width: 1px;
+    border-radius: 6px;
+    font-size: 11px;
+  }
+
+  .buttons {
+    gap: 8px;
+  }
+
+  #restart,
+  #mute {
+    min-width: 0;
+    padding: 6px 12px;
+  }
+
+  #mute {
+    min-width: 7.6em;
+  }
+
+  #levels .number {
+    display: block;
+    font-size: 14px;
+  }
+
+  #message {
+    min-height: 6em;
+  }
+}
+
+/* The snake waits right above the start screen, so that must stay low. */
+@media (max-width: 400px), (max-height: 500px) {
+  #panel.start {
+    bottom: 1%;
+    padding-top: 2px;
+    padding-bottom: 3px;
+  }
+
+  #panel.start :is(h2, p) {
+    margin-bottom: 2px;
+    line-height: 1.15;
+  }
+}
+
+@media (max-width: 315px) {
+  /* The button for an update gets two lines, so the version makes room for it. */
+  #panel.start:has(#update:not([hidden])) #about {
+    display: none;
+  }
+
+  /* No room for it. The text below the board says how to start, and what the snake hit. */
+  #panel #panel-text {
+    display: none;
+  }
+
+  #levels button,
+  #levels small {
+    font-size: 10px;
+  }
+}
+
+button {
+  display: block;
+  padding: 6px 24px;
+  border: 2px solid #7dff7d;
+  background: #000;
+  color: #7dff7d;
+  cursor: pointer;
+  font: inherit;
+}
+
+button:hover,
+button:focus-visible {
+  background: #7dff7d;
+  color: #000;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- Phones ----
+
+   touch.js adds the class "phone" to the page if it is mostly used with a finger, and "playing"
+   while the snake moves. Nothing here changes the page on a computer. */
+.phone {
+  /* What the notch and the round corners take away. */
+  --top: env(safe-area-inset-top, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  overscroll-behavior: none;
+  touch-action: none; /* No scrolling, no zooming, and no refreshing by pulling down. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.phone body {
+  position: fixed;
+  inset: 0;
+  padding: calc(var(--top) + 6px) calc(var(--right) + 6px) calc(var(--bottom) + 6px) calc(var(--left) + 6px);
+  overflow: hidden;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Standing: everything below each other, and the board as wide as the phone. */
+.phone .game {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  height: 100%;
+}
+
+.phone .game > * {
+  --high: calc(100dvh - var(--top) - var(--bottom) - 12px);
+  --wide: calc(100vw - var(--left) - var(--right) - 12px);
+  --board: min(var(--wide), 1200px, max(180px, (var(--high) - 206px) * 1.32));
+  flex: none;
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto;
+}
+
+.phone #stage {
+  order: 1;
+  width: var(--board);
+}
+
+.phone #message {
+  order: 2;
+  margin: 0 auto;
+  min-height: 4.1em; /* Three lines. */
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.phone #levels {
+  order: 3;
+  margin: 0 auto;
+}
+
+.phone .buttons {
+  order: 4;
+}
+
+.phone .top {
+  display: block;
+  min-height: 48px;
+  padding-right: 116px; /* For the pause button. */
+}
+
+.phone h1 {
+  display: none; /* The start screen has the name of the level. */
+}
+
+.phone .scores {
+  gap: 4px 12px;
+  min-height: 48px;
+  margin: 0;
+  justify-content: flex-start;
+}
+
+.phone .scores.rehearsal {
+  right: auto;
+  left: 0;
+}
+
+.phone #pause {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 108px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 10px;
+}
+
+.phone #pause::before {
+  display: inline-block;
+  width: 4px;
+  height: 14px;
+  margin-right: 10px;
+  border: solid;
+  border-width: 0 4px;
+  content: "";
+  vertical-align: -2px;
+}
+
+/* The menu is only there when the snake rests, and the pause button only when it moves. They keep
+   their place, so that the board never moves. */
+.phone:not(.playing) #pause,
+.phone.playing #levels,
+.phone.playing .buttons {
+  visibility: hidden;
+}
+
+.phone #levels {
+  gap: 4px;
+}
+
+.phone #levels button {
+  min-height: 56px;
+  border-width: 2px;
+  font-size: 12px;
+}
+
+.phone #levels small {
+  font-size: 11px;
+}
+
+/* Hidden for the eye, but screen readers still read it. */
+.phone #levels .where {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.phone #restart,
+.phone #mute {
+  min-width: 128px;
+  min-height: 48px;
+}
+
+/* A finger leaves the look of a mouse behind on what it has touched. */
+.phone button:hover {
+  background: #000;
+  color: #7dff7d;
+}
+
+.phone #levels button[aria-current]:hover {
+  background: #123d18;
+  color: #ffe27a;
+}
+
+.phone #levels button:disabled:hover {
+  background: none;
+  color: #a9b8a9;
+}
+
+.phone #panel p:not(#about) {
+  font-size: clamp(14px, calc(2.4 * var(--part)), 19px);
+}
+
+.phone #panel {
+  padding-right: calc(3 * var(--part));
+  padding-left: calc(3 * var(--part));
+}
+
+.phone #panel .choices button {
+  min-height: 44px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.phone #install:hover,
+.phone #update:hover {
+  color: #ffe27a;
+}
+
+.phone #play,
+.phone #play:hover {
+  min-height: 44px;
+  background: #7dff7d;
+  color: #06140a;
+  outline: 0;
+}
+
+/* The pause and the countdown after it. */
+#count {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  padding: 6px 20px;
+  border: 2px solid #ffe27a;
+  border-radius: 14px;
+  background: rgba(4, 12, 6, 0.86);
+  color: #ffe27a;
+  font-size: 26px;
+  line-height: 1.3;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+#count small {
+  display: block;
+  color: #fff;
+  font-size: 16px;
+}
+
+/* The numbers are see-through and near the top, so that the snake can be seen. */
+#count.counting {
+  top: 2%;
+  border: 0;
+  background: none;
+  font-size: calc(20 * var(--part));
+  line-height: 1;
+  text-shadow: 0 0 8px #000, 0 0 3px #000;
+  transform: translateX(-50%);
+}
+
+/* Room for a score of four digits next to the pause button. */
+@media (max-width: 350px) {
+  .phone .scores {
+    font-size: 14px;
+  }
+
+  .phone .badge {
+    padding: 2px 6px;
+  }
+}
+
+/* Lying: the board as high as the phone, and the rest to the left and the right of it. */
+@media (orientation: landscape) {
+  .phone .game {
+    display: grid;
+    grid-template: "top stage message" auto "levels stage message" 1fr "levels stage buttons" auto / 1fr auto 1fr;
+    column-gap: 8px;
+  }
+
+  .phone .game > * {
+    --board: min(var(--wide) - 224px, 1200px, var(--high) * 1.32);
+  }
+
+  .phone .top {
+    position: static; /* So that the pause button is at the right of the whole page. */
+    grid-area: top;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .phone .scores {
+    display: block;
+    min-height: 0;
+    font-size: 14px;
+  }
+
+  .phone .badge {
+    padding: 0 6px;
+  }
+
+  .phone #stage {
+    grid-area: stage;
+    align-self: center;
+  }
+
+  .phone #levels {
+    grid-area: levels;
+    flex-direction: column;
+    align-self: end;
+  }
+
+  .phone #levels button {
+    flex: none;
+    min-height: 44px;
+    line-height: 1.2;
+  }
+
+  .phone #levels .number {
+    display: inline;
+    font-size: inherit;
+  }
+
+  .phone #no-picture {
+    grid-area: stage;
+    align-self: center;
+    max-width: 440px;
+    padding: 12px;
+    font-size: 14px;
+  }
+
+  .phone #message {
+    grid-area: message;
+    align-self: center;
+    font-size: 13px;
+  }
+
+  .phone .buttons {
+    grid-area: buttons;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .phone #restart,
+  .phone #mute {
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    font-size: 14px;
+  }
+}
+
+/* Very low: the best score makes room for the level buttons. */
+@media (orientation: landscape) and (max-height: 296px) {
+  .phone:not(.playing) .badge {
+    display: none;
+  }
+}
