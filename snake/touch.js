@@ -113,12 +113,13 @@ function tap() {
 
 // ---- The pause ----
 
-// Gives the player time to get a finger ready. The snake moves when it is over.
+// Gives the player time to get ready, on a computer only for a round from before. The snake moves when it is over.
 function startCountdown() {
   if (countTimer !== null) {
     return;
   }
   prepareSpeedUp(); // The phone may have been turned.
+  panel.hidden = true; // It is there when a round from before was opened.
   countDown(COUNT_FROM);
 }
 
@@ -142,6 +143,9 @@ function stopCountdown() {
 // style.css hides the pause button and the menu when they are not needed.
 function showTouchState() {
   if (!isPhone) {
+    // Here it only counts down when a round from before goes on.
+    countText.hidden = countTimer === null;
+    countText.classList.add("counting");
     return;
   }
 
@@ -155,7 +159,7 @@ function showTouchState() {
     fingers.forEach((finger) => (finger.canTap = false));
   }
   document.documentElement.classList.toggle("playing", state === "playing");
-  countText.hidden = !isPaused;
+  countText.hidden = !isPaused || !panel.hidden; // With a round from before, the panel says it.
   countText.classList.toggle("counting", !isWaiting);
   if (isWaiting) {
     countText.innerHTML = "Paused<small>Tap to go on</small>";

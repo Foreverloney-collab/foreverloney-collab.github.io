@@ -14,6 +14,7 @@ const panelText = document.querySelector("#panel-text");
 const panelScores = document.querySelector("#panel-scores");
 const panelNews = document.querySelector("#panel-news");
 const playButton = document.querySelector("#play");
+const newRoundButton = document.querySelector("#new-round");
 
 const BOARD_SIZE = 16; // Squares along each side.
 const BLOCK_SIZE = 2; // Squares along each side of an obstacle.
@@ -126,6 +127,7 @@ let stepStart; // When the latest step should have come. picture.js glides from 
 // from one speed to the other, from start on. before is the pace before that one.
 let pace;
 let isPaused;
+let isReopened; // True if this round was saved before, and save.js has opened it again. It counts down before it goes on.
 let pauseStart;
 let timeLeft; // In a pause: how long the next step still had to wait, in milliseconds.
 let messageBefore; // In a pause: the message from before it.
@@ -172,12 +174,17 @@ function loadKeptLevels() {
   return kept;
 }
 
+// Returns 0 if this cannot be a best score of the level.
+function toBestScore(saved, item) {
+  const best = Number(saved);
+
+  return Number.isInteger(best) && best >= 0 && best <= getMaxScore(item) ? best : 0;
+}
+
 // Returns 0 if there is no saved score, or if it cannot be read.
 function loadBestScore(item) {
   try {
-    const saved = Number(localStorage.getItem(item.storageKey));
-
-    return Number.isInteger(saved) && saved >= 0 && saved <= getMaxScore(item) ? saved : 0;
+    return toBestScore(localStorage.getItem(item.storageKey), item);
   } catch (error) {
     console.error("Could not load the best score:", error);
     return 0;
@@ -199,17 +206,14 @@ function updateBestScore() {
   // best score must still be saved.
   try {
     if (localStorage.getItem(KEPT_LEVELS_KEY) === null) {
-      localStorage.setItem(KEPT_LEVELS_KEY, keptLevels.join());
+      store(KEPT_LEVELS_KEY, keptLevels.join());
     }
   } catch (error) {
     console.error("Could not save which levels stay open:", error);
   }
 
-  try {
-    localStorage.setItem(level.storageKey, bestScores[level.id]);
-  } catch (error) {
-    console.error("Could not save the best score:", error);
-  }
+  store(level.storageKey, bestScores[level.id]);
+  writeCopy();
 
   bounceBadge();
 
@@ -261,7 +265,10 @@ function makeLevelButtons() {
     button.type = "button";
     // showLevelButtons fills in the last part.
     button.innerHTML = `<span class="number">${i + 1}</span> ${item.name} <small></small>`;
-    button.addEventListener("click", () => chooseLevel(item));
+    button.addEventListener("click", () => {
+      isJustOpened = false;
+      chooseLevel(item);
+    });
     levelList.append(button);
   });
 }
@@ -468,6 +475,7 @@ function startNewGame() {
 
   snake = [{ x: BOARD_SIZE / 2, y: BOARD_SIZE / 2 }];
   goldenApple = null;
+  warningsGiven = 0;
   landingSteps = 0;
   landingStart = null;
   pace = { from: 1 / STEP_TIMES[0], to: 1 / STEP_TIMES[0], start: 0, before: null };
@@ -480,6 +488,8 @@ function startNewGame() {
   score = 0;
   isOver = false;
   isPaused = false;
+  isReopened = false;
+  forgetRound();
   news = "";
   bestBefore = bestScores[level.id];
   panel.hidden = true;
@@ -491,10 +501,12 @@ function startNewGame() {
 
 function endGame(title, reason) {
   isOver = true;
+  forgetRound();
   stopBoost();
   message.textContent = `${title} ${reason} ${HOW_TO.again} ${news}`.trim();
   showEnd(title, reason);
   showTouchState();
+  askToKeep();
 }
 
 // The time between steps without a boost.
@@ -625,6 +637,7 @@ function pauseGame() {
   message.textContent = `Paused. ${HOW_TO.goOn}`;
   pausePicture();
   showTouchState();
+  saveRound(); // A phone may close the game now.
 }
 
 // Goes on exactly where the game stopped, also in the middle of a step.
@@ -632,6 +645,7 @@ function continueGame() {
   const pauseTime = performance.now() - pauseStart;
 
   isPaused = false;
+  isReopened = false;
   pace.start += pauseTime;
   if (pace.before) {
     pace.before.start += pauseTime;
@@ -882,6 +896,9 @@ function takeStep() {
 
   if (food || goldenApple) {
     waitForNextStep();
+    if (eaten) {
+      saveRound(); // In case the game is closed without a pause before it.
+    }
   } else {
     if (boostEnds !== null) {
       finishBoost(); // Who has won has survived it.
@@ -960,6 +977,7 @@ function play() {
   if (isOver) {
     startNewGame();
   }
+  isJustOpened = false;
   leaveButton();
   nextTurns = [DIRECTIONS.ArrowRight];
   message.textContent = "";
@@ -983,7 +1001,7 @@ function pressSpace(event) {
   }
   leaveButton();
   if (isPaused) {
-    if (isPhone) {
+    if (isPhone || isReopened) {
       startCountdown();
     } else {
       continueGame();
@@ -1009,8 +1027,21 @@ boostText.addEventListener("animationend", () => {
   }
 });
 
-restartButton.addEventListener("click", startNewGame);
-playButton.addEventListener("click", play);
+restartButton.addEventListener("click", () => {
+  isJustOpened = false;
+  startNewGame();
+});
+playButton.addEventListener("click", () => {
+  if (isPaused) {
+    startCountdown(); // It says "Continue".
+  } else {
+    play();
+  }
+});
+newRoundButton.addEventListener("click", () => {
+  startNewGame();
+  play();
+});
 
 // After a click with the mouse, Enter does not press the same button once more. Who uses the
 // keyboard to press a button stays on it.
@@ -1021,8 +1052,19 @@ document.addEventListener("click", (event) => {
 });
 
 if (startPicture()) {
+  testStorage();
   makeLevelButtons();
-  chooseLevel(LEVELS.findLast(isOpen)); // The highest open level.
+
+  const round = loadRound();
+
+  if (round) {
+    openRound(round);
+  } else {
+    chooseLevel(LEVELS.findLast(isOpen)); // The highest open level.
+  }
+  if (canSave) {
+    openCopy();
+  }
 } else {
   // Nobody can play without the picture, so there are no level buttons, and the keys and
   // Restart do nothing.

@@ -32,6 +32,7 @@ const DRAWINGS = {
   share: draw(`<path d="M12 15V3M8 6.5 12 2.5l4 4M8 10H5.5v11h13V10H16"/>`),
   add: draw(`<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/>`),
   on: draw(`<rect class="on" x="1.5" y="6" width="21" height="12" rx="6"/><circle class="knob" cx="16.5" cy="12" r="4.6"/>`),
+  off: draw(`<rect class="off" x="1.5" y="6" width="21" height="12" rx="6"/><circle class="knob" cx="7.5" cy="12" r="4.6"/>`),
   menu: draw(`<circle class="dot" cx="12" cy="5" r="2"/><circle class="dot" cx="12" cy="12" r="2"/><circle class="dot" cx="12" cy="19" r="2"/>`),
   phone: draw(`<path d="M14 2.5H7.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V15M17 3v8M13.5 7.5 17 11l3.5-3.5"/>`),
   icon: `<img src="icon-192.png" alt="">`,
@@ -52,13 +53,38 @@ const INSTALL_STEPS = isIphone
       ["icon", `Open the new icon and play.`],
     ];
 
-function showInstallHelp() {
-  const browser = isIphone ? "Safari" : "Chrome";
+// What to do if the browser lets the game save nothing.
+const SAVING_STEPS = isIphone
+  ? [
+      ["menu", `Open the <b>Settings</b> of the iPhone. Tap <b>Apps</b>, <b>Safari</b> and <b>Advanced</b>.`],
+      ["off", `Turn <b>Block All Cookies</b> off.`],
+      ["icon", `Close the game completely and open it again.`],
+    ]
+  : [
+      ["menu", `Open the settings of your browser, and look for <b>cookies</b> or <b>site data</b>.`],
+      ["on", `Allow this page to save data.`],
+      ["icon", `Close the game and open it again.`],
+    ];
 
+function showHelp(title, steps, note) {
   fingers.clear(); // Another finger that lifts now would start the game.
-  installSteps.innerHTML = INSTALL_STEPS.map(([name, text]) => `<li>${DRAWINGS[name]}<span>${text}</span></li>`).join("");
-  document.querySelector("#install-note").textContent = `Is it not there? Then open this page in ${browser}.`;
+  document.querySelector("#install-title").textContent = title;
+  installSteps.innerHTML = steps.map(([name, text]) => `<li>${DRAWINGS[name]}<span>${text}</span></li>`).join("");
+  document.querySelector("#install-note").textContent = note;
   installHelp.showModal();
+}
+
+function showInstallHelp() {
+  showHelp("Install Snake 3D", INSTALL_STEPS, `Is it not there? Then open this page in ${isIphone ? "Safari" : "Chrome"}.`);
+}
+
+// save.js calls this. The player can close it and play anyway.
+function showSavingHelp() {
+  showHelp(
+    "Your scores are not being saved",
+    SAVING_STEPS,
+    "Until then, scores, levels and rounds are gone when you close the game. If it does not help: do not use a private tab, and check if the storage is full.",
+  );
 }
 
 async function install() {
@@ -80,11 +106,15 @@ function showAppState() {
 
   versionText.textContent = isMenu ? `Version ${VERSION}` : "";
   installButton.hidden = !isMenu || !canInstall || isUpdateReady; // There is only room for one of them.
-  updateButton.hidden = !isUpdateReady;
+  updateButton.hidden = !isUpdateReady || isRunning(); // Not while a round from before is waiting.
+  newRoundButton.hidden = !isRunning();
   lookForUpdate();
   if (isMenu && !isRunning()) {
-    message.textContent = `${HOW_TO.start}${isSaved ? " Ready to play offline." : ""}`;
+    const news = isSavingBlocked() ? " Your scores are not being saved." : isSaved ? " Ready to play offline." : "";
+
+    message.textContent = `${HOW_TO.start}${news}`;
   }
+  tellIfBlocked();
 }
 
 if (isPhone) {
@@ -98,13 +128,14 @@ if (isPhone) {
     showAppState();
   });
   installButton.addEventListener("click", install);
-  document.querySelector("#install-close").addEventListener("click", () => installHelp.close());
 
   // The website links to the game with #install. An iPhone needs the steps in any case.
   if (location.hash === "#install" && canInstall && isIphone) {
     window.addEventListener("load", showInstallHelp);
   }
 }
+
+document.querySelector("#install-close").addEventListener("click", () => installHelp.close());
 
 // Saves the game on the phone, or goes on with it if the internet was gone before.
 async function saveGame() {
@@ -228,6 +259,6 @@ if (canSave) {
   });
   updateButton.addEventListener("click", useUpdate);
   if (isInstalled) {
-    navigator.storage?.persist?.(); // Asks the phone not to tidy the files or the scores away.
+    window.addEventListener("load", () => askToKeep()); // The files too, not only the scores.
   }
 }

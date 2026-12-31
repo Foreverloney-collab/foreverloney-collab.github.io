@@ -844,7 +844,7 @@ function showLevel() {
     rehearsePicture();
     drawPicture();
     // Not if the snake moves already: a real speed-up may be on the screen.
-    if (direction === null) {
+    if (direction === null || (isPaused && isReopened)) {
       rehearseSpeedUp();
       rehearseScores();
     }

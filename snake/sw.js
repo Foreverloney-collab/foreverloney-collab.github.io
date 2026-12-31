@@ -4,7 +4,7 @@
 
 // Every file with a fingerprint of what is in it. make-list.ps1 writes this list.
 const FILES = {
-  "app.js": "2994300f47e95760",
+  "app.js": "9754295d2e82c408",
   "babylon.js": "d252dd1d16e568d1",
   "effects.js": "902315b6f412cbef",
   "gauge.js": "e5eada1b41c5a3b2",
@@ -12,17 +12,18 @@ const FILES = {
   "icon-180.png": "b0e10646c5afa05a",
   "icon-192.png": "1d4cce57ba322fbf",
   "icon-512.png": "0305df09ab4e7622",
-  "index.html": "6cf1871048f90add",
+  "index.html": "da8b69b9591aa422",
   "levels.js": "8952fb6d047b3ae4",
   "manifest.webmanifest": "6669290d470de766",
-  "picture.js": "5854561cf747c299",
+  "picture.js": "2dbe16130f7341c6",
+  "save.js": "64bc856c27138156",
   "scenery.js": "48ffa4cbc4acbb35",
-  "script.js": "6604484cc5c01228",
+  "script.js": "9870a1bf1fb5f33e",
   "sounds.js": "4c12639f046fbb78",
-  "style.css": "56deee03050d6aa1",
+  "style.css": "850c7889704f3e41",
   "terrain.js": "882c3ab21e655b30",
-  "touch.js": "2c68df0766dcf482",
-  "version.js": "2ebdae574350c1c9",
+  "touch.js": "1bfafb833108a4a5",
+  "version.js": "e2e0b1901adfb52b",
 };
 
 const CACHE = "snake-3d-files"; // Other pages at the same address have their own.

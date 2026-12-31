@@ -22,6 +22,7 @@
     <script src="graphics.js" defer></script>
     <script src="version.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="save.js" defer></script>
     <script src="script.js" defer></script>
   </head>
   <body>
@@ -52,7 +53,8 @@
         <!-- The countdown of the boost after a golden apple. script.js fills it. -->
         <p id="boost" aria-hidden="true"></p>
 
-        <!-- Only on phones: says that there is a pause, and counts down after it. -->
+        <!-- On phones: says that there is a pause, and counts down after it. On a computer it only counts
+             down when a round from before goes on. -->
         <p id="count" aria-hidden="true" hidden></p>
 
         <!-- The start screen, and the panel at the end of a game. script.js fills it. -->
@@ -63,6 +65,8 @@
           <p id="panel-news"></p>
           <div class="choices">
             <button id="play" type="button"></button>
+            <!-- Only when a round from before is waiting. See save.js. -->
+            <button id="new-round" type="button" hidden>New round</button>
             <!-- Only on phones, and only where the game can be installed. See app.js. -->
             <button id="install" type="button" hidden>Install</button>
             <!-- Only when a new version is saved and waits. See app.js. -->
@@ -87,9 +91,9 @@
       </div>
     </main>
 
-    <!-- How to install the game, with pictures. app.js fills it. -->
+    <!-- How to install the game, with pictures, or what to do if nothing can be saved. app.js fills it. -->
     <dialog id="install-help" aria-labelledby="install-title">
-      <h2 id="install-title" tabindex="-1" autofocus>Install Snake 3D</h2>
+      <h2 id="install-title" tabindex="-1" autofocus></h2>
       <ol id="install-steps"></ol>
       <p id="install-note"></p>
       <button id="install-close" type="button">Close</button>

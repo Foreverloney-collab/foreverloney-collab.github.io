@@ -493,7 +493,8 @@ h1 {
 }
 
 #install,
-#update {
+#update,
+#new-round {
   padding-top: clamp(2px, calc(1.2 * var(--part)), 9px);
   padding-bottom: clamp(2px, calc(1.2 * var(--part)), 9px);
   border-color: #ffe27a;
@@ -586,6 +587,11 @@ h1 {
 
 #install-help .on {
   fill: #34c759;
+  stroke: none;
+}
+
+#install-help .off {
+  fill: #b4b9c2;
   stroke: none;
 }
 
@@ -988,6 +994,19 @@ button:disabled {
   padding-left: calc(3 * var(--part));
 }
 
+/* Two long words next to each other need the room on a narrow screen. */
+#panel.reopened .choices button {
+  padding-right: clamp(6px, calc(2.4 * var(--part)), 24px);
+  padding-left: clamp(6px, calc(2.4 * var(--part)), 24px);
+  white-space: nowrap;
+}
+
+@media (max-width: 315px) {
+  #panel.reopened .choices button {
+    white-space: normal; /* "New round" gets two lines. */
+  }
+}
+
 .phone #panel .choices button {
   min-height: 44px;
   padding-top: 0;
@@ -995,7 +1014,8 @@ button:disabled {
 }
 
 .phone #install:hover,
-.phone #update:hover {
+.phone #update:hover,
+.phone #new-round:hover {
   color: #ffe27a;
 }
 
