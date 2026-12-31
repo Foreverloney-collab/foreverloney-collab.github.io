@@ -50,6 +50,7 @@ const BUMPS = {
 };
 
 let heights; // The height of the ground at every point, row by row.
+let flatAreas; // Where the ground is level, as [column, row, width, height].
 
 // Goes from 0 to 1 while part goes from 0 to 1, with a gentle start and end.
 function smooth(part) {
@@ -82,17 +83,46 @@ function findHeight(x, z) {
 
   // Every obstacle and portal is on level ground. It is lower than the bumps, so that the obstacle
   // does not hide what is behind it.
-  // Lava needs one square more around it, because it spreads.
-  const extra = level.spread.length > 0 ? 1 : 0;
+  for (const [left, top, width, depth] of flatAreas) {
+    const middle = toFloor({ x: left + (width - 1) / 2, y: top + (depth - 1) / 2 });
+    const distance = Math.max(Math.abs(x - middle.x) - width / 2, Math.abs(z - middle.z) - depth / 2);
 
-  for (const block of [...level.blocks, ...level.portals]) {
-    const middle = getBlockMiddle(block);
-    const distance = Math.max(Math.abs(x - middle.x), Math.abs(z - middle.z)) - BLOCK_SIZE / 2 - extra;
-
-    height = mix(getBump(middle.x, middle.z) * 0.4, height, smooth(distance / (LEVEL_AT_BLOCK - extra)));
+    height = mix(getBump(middle.x, middle.z) * 0.4, height, smooth(distance / LEVEL_AT_BLOCK));
   }
 
   return height;
+}
+
+// Returns the areas of all obstacles and portals. Lava needs the room for the whole pool that it
+// becomes: areas that touch each other are joined into one.
+function findFlatAreas() {
+  const areas = [...level.blocks, ...level.portals].map(([x, y]) => [x, y, BLOCK_SIZE, BLOCK_SIZE]);
+
+  for (const patch of level.spread) {
+    let joined = patch;
+
+    for (let i = areas.length - 1; i >= 0; i--) {
+      if (isTouching(areas[i], joined)) {
+        joined = joinAreas(joined, areas.splice(i, 1)[0]);
+      }
+    }
+    areas.push(joined);
+  }
+
+  return areas;
+}
+
+// True if they share a side, or a part of the board.
+function isTouching([x1, y1, width1, height1], [x2, y2, width2, height2]) {
+  const [across, down] = [Math.min(x1 + width1, x2 + width2) - Math.max(x1, x2), Math.min(y1 + height1, y2 + height2) - Math.max(y1, y2)];
+
+  return Math.min(across, down) >= 0 && Math.max(across, down) > 0;
+}
+
+function joinAreas([x1, y1, width1, height1], [x2, y2, width2, height2]) {
+  const [left, top] = [Math.min(x1, x2), Math.min(y1, y2)];
+
+  return [left, top, Math.max(x1 + width1, x2 + width2) - left, Math.max(y1 + height1, y2 + height2) - top];
 }
 
 // Works out all heights of the level, and gives the floor its shape.
@@ -102,6 +132,7 @@ function shapeGround(floorMesh) {
   const normals = [];
 
   heights = new Float32Array(perSide * perSide);
+  flatAreas = findFlatAreas();
 
   // The floor has a corner at each of these points, in the same order.
   for (let i = 0; i < heights.length; i++) {

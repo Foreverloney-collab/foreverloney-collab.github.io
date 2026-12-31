@@ -14,8 +14,12 @@
 //               [column, row] of its top left square. [0, 0] is the top left of the board.
 //   portals     two places of 2 by 2 squares, written like the blocks, or none. Keep 4 free squares
 //               behind every side of them, so that the snake never comes out in front of a wall.
-//   spread      the squares next to the lava that turn into lava during a game, in this order.
-//               One after every few foods: see SPREAD_EVERY in script.js.
+//   spread      the patches that turn into lava during a game, in this order, until the pools have
+//               joined. Each is [column, row, width, height] and touches lava that is there already.
+//               One after every few foods: see SPREAD_EVERY in script.js. Every way that is left must
+//               stay 2 squares wide after each patch. The last gap between two pools closes at once,
+//               so that there is never a passage of 1 square. If you change the patches, make
+//               SPREAD_VERSION in save.js higher.
 //   colors      background is around the board, also on the page. The floor has squares of
 //               two colours, and terrain.js paints details on them. Keep the background
 //               and the floor dark, so that the text, the green snake and the red food
@@ -99,7 +103,11 @@ const LEVELS = [
     obstacle: "lava",
     blocks: [[2, 4], [12, 4], [2, 10], [12, 10]],
     portals: [],
-    spread: [[4, 5], [11, 10], [11, 5], [4, 10], [4, 4], [11, 11], [11, 4], [4, 11], [3, 6], [12, 9], [12, 6], [3, 9]],
+    spread: [
+      [3, 6, 1, 1], [12, 9, 1, 1], [12, 6, 1, 1], [3, 9, 1, 1], [2, 6, 1, 1], [13, 9, 1, 1], [13, 6, 1, 1], [2, 9, 1, 1],
+      [2, 7, 2, 2], [12, 7, 2, 2], // Here the pools join.
+      [4, 7, 1, 2], [11, 7, 1, 2],
+    ],
     colors: {
       background: "#150706",
       floor: "#262020",

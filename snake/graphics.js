@@ -88,6 +88,11 @@ function improveGraphics() {
     return; // Next time.
   }
 
+  if (isOver && isFoodMoving()) {
+    graphicsTimer = setTimeout(improveGraphics, 500); // The latest food is still on its way to the tail.
+    return;
+  }
+
   const { step } = graphics;
 
   judgeGraphics((1000 * measured.images) / measured.time);

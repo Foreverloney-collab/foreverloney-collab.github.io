@@ -51,9 +51,10 @@ const WARNING_COUNT = 3; // Ticks and flashes in the warning. More in a second i
 const LANDING_STEPS = 4;
 const FREE_AFTER_PORTAL = 3; // A portal is closed if the snake's body is on the first squares after it.
 
-// The lava in level 4 spreads to one more square after every few foods. The squares are in levels.js.
+// The lava in level 4 spreads to one more patch after every few foods. The patches are in levels.js:
+// each one is 1, 2 or 4 squares, which glow and turn into lava together.
 const SPREAD_EVERY = 4; // Foods, of any kind.
-const SPREAD_TIME = 4000; // How long a square glows before it turns into lava, in milliseconds.
+const SPREAD_TIME = 4000; // How long a patch glows before it turns into lava, in milliseconds.
 const SPREAD_WARNING = 1000; // It flashes for this long. Also what is left at least after it had to wait.
 const SPREAD_FREE_TIME = 500; // It never turns if the head could get there in this time.
 
@@ -109,9 +110,9 @@ let goldenApple; // Its square and when it goes away, such as { x: 3, y: 4, ends
 let boostEnds; // When the boost ends, or null if there is none. These use performance.now().
 let landingSteps; // Steps at normal speed that are still to come after a portal.
 let landingStart; // When the snake came out of the portal, or null.
-let lavaCount; // How many squares of level.spread are lava now.
-// The next one of them while it glows, or null: { x, y, ends, left, isWaiting }. ends is when it
-// turns into lava, and left how long that was at the latest step. isWaiting says that it may not
+let lavaCount; // How many patches of level.spread are lava now.
+// The next one of them while it glows, or null: { area, ends, left, isWaiting }. area is the patch,
+// ends is when it turns into lava, and left how long that was at the latest step. isWaiting says that it may not
 // turn now.
 let glowing;
 let warningsGiven; // Ticks so far at the end of this boost.
@@ -337,10 +338,17 @@ function isSameSquare(a, b) {
   return a.x === b.x && a.y === b.y;
 }
 
-function isObstacle({ x, y }) {
+// True if the square is in this area, such as [4, 7, 1, 2]: column, row, width and height.
+function isInArea({ x, y }, [left, top, width, height]) {
+  return x >= left && x < left + width && y >= top && y < top + height;
+}
+
+const isInBlock = (square, [left, top]) => isInArea(square, [left, top, BLOCK_SIZE, BLOCK_SIZE]);
+
+function isObstacle(square) {
   return (
-    level.blocks.some(([left, top]) => x >= left && x < left + BLOCK_SIZE && y >= top && y < top + BLOCK_SIZE) ||
-    level.spread.slice(0, lavaCount).some(([lavaX, lavaY]) => x === lavaX && y === lavaY)
+    level.blocks.some((block) => isInBlock(square, block)) ||
+    level.spread.slice(0, lavaCount).some((area) => isInArea(square, area))
   );
 }
 
@@ -397,7 +405,7 @@ function getPortalAhead(move) {
 
 // Returns the squares without snake, obstacle or food, row by row. steps is how far each one is
 // from the head, going around the snake, the obstacles and the portals, or Infinity if there is
-// no way. Portals and a glowing square are left out, because no food comes there.
+// no way. Portals and a glowing patch are left out, because no food comes there.
 function getEmptySquares() {
   const squares = [];
 
@@ -413,7 +421,7 @@ function getEmptySquares() {
     !body.has(square) &&
     !isObstacle(square) &&
     findPortal(square) === -1 &&
-    !(glowing && isSameSquare(glowing, square));
+    !(glowing && isInArea(square, glowing.area));
   const way = [{ ...snake[0], steps: 0 }]; // Grows while the loop walks along it.
 
   for (const { x, y, steps } of way) {
@@ -609,7 +617,7 @@ function getBoostTimeLeft() {
   return landingStart === null ? getTimeLeft(boostEnds) : boostEnds - landingStart;
 }
 
-// The same for the glowing square. While it has to wait, there is always at least the time of
+// The same for the glowing patch. While it has to wait, there is always at least the time of
 // the warning left, and during a boost the time stands still.
 function getSpreadTimeLeft() {
   if (boostEnds !== null) {
@@ -802,7 +810,7 @@ function checkTimes() {
   }
 }
 
-// Lets the next square glow if enough food is eaten. There is never more than one.
+// Lets the next patch glow if enough food is eaten. There is never more than one.
 function startSpreading() {
   const due = Math.min(Math.floor(foodsEaten / SPREAD_EVERY), level.spread.length);
 
@@ -810,25 +818,29 @@ function startSpreading() {
     return;
   }
 
-  const [x, y] = level.spread[lavaCount];
-
-  glowing = { x, y, ends: stepStart + SPREAD_TIME, left: SPREAD_TIME, isWaiting: false };
+  glowing = { area: level.spread[lavaCount], ends: stepStart + SPREAD_TIME, left: SPREAD_TIME, isWaiting: false };
   playSound("rumble");
 }
 
-// True if it would be unfair to turn the glowing square into lava now.
+// How many steps the head is away from the nearest square of this area.
+function getStepsTo([left, top, width, height]) {
+  const [{ x, y }] = snake;
+
+  return Math.max(left - x, 0, x - (left + width - 1)) + Math.max(top - y, 0, y - (top + height - 1));
+}
+
+// True if it would be unfair to turn the glowing patch into lava now. One square of it is enough.
 function mustLavaWait() {
-  const distance = Math.abs(snake[0].x - glowing.x) + Math.abs(snake[0].y - glowing.y);
+  const { area } = glowing;
 
   return (
     boostEnds !== null ||
-    distance <= Math.ceil(SPREAD_FREE_TIME / getStepTime()) ||
-    snake.some((part) => isSameSquare(part, glowing)) ||
-    getFoodAt(glowing) !== null
+    getStepsTo(area) <= Math.ceil(SPREAD_FREE_TIME / getStepTime()) ||
+    [...snake, food, goldenApple].some((square) => square && isInArea(square, area))
   );
 }
 
-// Looks at each step if the glowing square turns into lava.
+// Looks at each step if the glowing patch turns into lava.
 function checkLava() {
   if (!glowing) {
     return;

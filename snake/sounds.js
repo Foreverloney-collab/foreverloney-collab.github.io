@@ -1,6 +1,6 @@
 // The sounds of the game. They are made in code with the browser's own tools, so there are no
-// sound files. script.js calls playSound. The button with the speaker turns the sound off and
-// on again, and the browser remembers that.
+// sound files. script.js calls playSound, and picture.js for the pop at the tail. The button with the
+// speaker turns the sound off and on again, and the browser remembers that.
 
 const muteButton = document.querySelector("#mute");
 
@@ -15,6 +15,7 @@ const LOUDNESS = 0.16; // Of everything, from 0 to 1.
 //   shape   "sine" is the softest, then "triangle", and "square" is the sharpest.
 //           "noise" is a hiss, like steam
 //   loud    how loud it is, from 0 to 1. Without it, it is 1.
+//   vary    each time it is a bit higher or lower, by up to this part of it. Without it, never.
 const SOUNDS = {
   eat: [
     { at: 0, from: 420, to: 640, long: 0.08, shape: "triangle" },
@@ -25,6 +26,8 @@ const SOUNDS = {
     { at: 0, from: 760, to: 1080, long: 0.06, shape: "sine" },
     { at: 0.09, from: 960, to: 1360, long: 0.07, shape: "sine" },
   ],
+  // Soft and short, when the food has come to the tail.
+  pop: [{ at: 0, from: 260, to: 620, long: 0.075, shape: "sine", loud: 0.6, vary: 0.12 }],
   // A bright chime that goes up.
   eatGolden: [
     { at: 0, from: 784, to: 784, long: 0.14, shape: "triangle", loud: 0.8 },
@@ -161,13 +164,14 @@ function makeHiss() {
   return { note, pitch: filter.frequency, end: filter };
 }
 
-function playNote({ at, from, to, long, shape, loud = 1 }) {
+function playNote({ at, from, to, long, shape, loud = 1, vary = 0 }) {
   const start = speaker.currentTime + at;
+  const height = vary === 0 ? 1 : 1 + vary * (2 * Math.random() - 1);
   const fade = speaker.createGain();
   const { note, pitch, end } = shape === "noise" ? makeHiss() : makeTone(shape);
 
-  pitch.setValueAtTime(from, start);
-  pitch.exponentialRampToValueAtTime(to, start + long);
+  pitch.setValueAtTime(from * height, start);
+  pitch.exponentialRampToValueAtTime(to * height, start + long);
   // It comes up and goes away softly. Otherwise there would be a click.
   fade.gain.setValueAtTime(0, start);
   fade.gain.linearRampToValueAtTime(loud, start + 0.012);

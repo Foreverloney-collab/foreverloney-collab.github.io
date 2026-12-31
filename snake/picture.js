@@ -44,6 +44,15 @@ const FOOD_WIDTH = 0.84;
 const OBSTACLE_WIDTH = 1.9;
 const OBSTACLE_HEIGHT = 0.5;
 
+// The lava. All of a pool is one smooth shape, however many squares it covers.
+const LAVA_POINTS = 10; // Points along each side of a square that give the pool its shape.
+const LAVA_ROUND = 0.45; // How round its corners are, in squares.
+const LAVA_EDGE = 0.05; // How far its bright rim stays inside its squares.
+const RIM_WIDTH = 0.12;
+const RIM_HEIGHT = 0.03;
+const LAVA_HEIGHT = 0.06;
+const FLOW_TIME = 0.4; // The lava flows into a new patch, in seconds. It must be over before the head can be there: see SPREAD_FREE_TIME.
+
 // The body is a tube, made of rings with a skin of small triangles between them. More
 // rings and more corners make a smoother snake.
 const RINGS_PER_SQUARE = 8;
@@ -90,6 +99,28 @@ const TONGUE_TIME = 0.55;
 const BURST_TIME = 0.45; // The crumbs of eaten food.
 const CRASH_TIME = 0.6;
 const CRUMB_COUNT = 12;
+
+// Eaten food goes through the snake as a bulge, from the head to the tail. In a longer snake it takes
+// longer, in seconds, but never more than BULGE_MOST_TIME.
+const BULGE_TIME = 0.3;
+const BULGE_TIME_PER_SQUARE = 0.045;
+const BULGE_MOST_TIME = 1.4;
+const BULGE_SIZE = 0.14; // How much thicker the body is on each side, in squares.
+const WIDEST = 0.98; // No part of the body is ever wider than this, in squares.
+const THINNEST = 0.12;
+const BULGE_LIFT = 0.4; // How much of that lifts the body. The rest of it goes into the ground, unseen.
+// From its middle to its end, in squares. In a very long snake it is so fast that it has to be longer,
+// or the eye would see it jump: it is as long as its way in BULGE_BLUR seconds.
+const BULGE_REACH = 1;
+const BULGE_MOST_REACH = 3;
+const BULGE_BLUR = 0.02;
+const BULGE_FADE = 0.15; // The part of its way in which it comes.
+// When it comes to the tail, the newest piece of the tail pops up: until then it was thin.
+const POP_TIME = 0.5; // With the bouncing, in seconds.
+const POP_SIZE = 2.2; // How strong it is. With 0, the bulge would only get smaller there.
+const POP_GROWS = 0.35; // The part of this time in which the piece gets thick.
+const POP_BOUNCES = 1.5; // How often it gets thicker and thinner again, less and less.
+
 const FLOAT_HEIGHT = 0.06; // How far the food floats up and down, in squares.
 const BLINK_BEFORE = 3000; // The golden apple blinks for its last 3 seconds.
 const HALF_BLINK = 250; // How long it is gone in each blink, in milliseconds.
@@ -146,10 +177,14 @@ let rimMaterial; // The bright edge around the lava.
 let obstacleMeshes = [];
 let portalParts = []; // For each portal, { swirl, rim, texture }: what turns and what gets dark.
 let arrowMeshes = []; // They show where the snake will come out of a portal.
-let lavaMeshes = []; // For each square where the lava spreads to, its meshes.
-let glowingMeshes = []; // The cracks and the heat on the square that turns into lava next.
+let lavaPools = []; // For each pool, { area, patches, rim, lava, points }: see makeLavaPool.
+let drawnLava; // How many patches the pools show now.
+let flowAge = null; // How long the lava has been flowing into the latest patch, in seconds, or null.
+let glowingMeshes = []; // The heat and the cracks on the patch that turns into lava next.
+let glowingArea = null; // The patch that they lie on now.
+let glowMaterials; // For each size of a patch, such as "2x2", its [heat, cracks].
+let heatMaterial; // The two for the patch that glows now.
 let crackMaterial;
-let heatMaterial;
 let foodMeshes; // For each kind, { shown, eaten }. eaten has not reached the mouth yet.
 let glowMesh; // The shape of the light around the snake during a boost. Only the picture of it is seen.
 let glowSkin; // The places of its corners.
@@ -187,6 +222,10 @@ let crashStart = null; // The pictureTime when the head hit something, or null.
 let burstStart = null; // The pictureTime when food was swallowed, or null.
 let burstPlace;
 let foodInMouth = null; // The square of the path with the food that is being eaten, or null.
+// The foods that are on their way through the snake, the oldest first: { stop, age, time }. stop is the
+// square of the path where the food was. age is how long the bulge has been moving, in seconds, or null
+// if the food is not swallowed yet. time is how long it takes to the tail. After that comes the pop.
+let meals = [];
 let lastFrameTime = null; // When the scenery moved last, or null if it rests.
 let pausedAt; // When the pause began.
 
@@ -493,8 +532,11 @@ function makeBoard() {
   lavaMaterial = makeGlowingMaterial("lava");
   lavaMaterial.emissiveTexture = paintLava();
   rimMaterial = makeGlowingMaterial("rim");
-  heatMaterial = makeSpreadMaterial("heat", paintHeat);
-  crackMaterial = makeSpreadMaterial("cracks", paintCracks);
+  glowMaterials = {};
+  for (const [, , width, height] of LEVELS.flatMap(({ spread }) => spread)) {
+    glowMaterials[`${width}x${height}`] ??= [["heat", paintHeat], ["cracks", paintCracks]].map(([name, paint]) => makeSpreadMaterial(name, paint, width, height));
+  }
+  [heatMaterial, crackMaterial] = glowMaterials["1x1"];
 
   const outside = BOARD_SIZE + 2 * WALL_WIDTH;
   const edge = (BOARD_SIZE + WALL_WIDTH) / 2; // From the middle of the board to a wall.
@@ -833,9 +875,9 @@ function showLevel() {
     obstacleMaterial.diffuseColor = toColor(obstacle);
   }
 
-  obstacleMeshes = level.blocks.flatMap(makeObstacle);
+  obstacleMeshes = level.obstacle === "lava" ? [] : level.blocks.flatMap(makeObstacle);
   makePortals();
-  makeSpread();
+  makeLava();
   makeScenery();
 
   // The graphics card needs a moment to get ready. Until then, some things are missing
@@ -856,7 +898,7 @@ function showLevel() {
 function rehearsePicture() {
   const foods = Object.values(foodMeshes).flatMap(({ shown, eaten }) => [shown, eaten]);
 
-  for (const mesh of [...foods, ...crumbMeshes, ...closedEyes, ...arrowMeshes, ...lavaMeshes.flat(), ...glowingMeshes, tongueNode]) {
+  for (const mesh of [...foods, ...crumbMeshes, ...closedEyes, ...arrowMeshes, ...glowingMeshes, tongueNode]) {
     mesh.setEnabled(true);
   }
   showGlow(true);
@@ -880,7 +922,7 @@ function colorSnake() {
 // Makes the obstacle for one block, such as [4, 10]. Returns a list of its meshes.
 function makeObstacle(block, i) {
   const makeStoneOf = { desert: makeSandstone, space: makeMoonRock }[level.id];
-  const make = { rock: makeStoneOf, ice: makeIceBlock, lava: makeLavaPool }[level.obstacle];
+  const make = { rock: makeStoneOf, ice: makeIceBlock }[level.obstacle];
   const meshes = make();
   const { x, z } = getBlockMiddle(block);
 
@@ -895,41 +937,38 @@ function makeObstacle(block, i) {
   return meshes;
 }
 
-// Makes the lava for all squares where it will spread to. drawSpread shows it when it is time.
-// Also the cracks and the heat for the square that glows. They are removed with the obstacles.
-function makeSpread() {
-  lavaMeshes = level.spread.map(([x, y]) => {
-    const place = toFloor({ x, y });
-    const meshes = makeLavaPool(1);
+// Makes the pools, and the heat and the cracks for the patch that glows. They are removed with the
+// obstacles.
+function makeLava() {
+  const isLava = level.obstacle === "lava";
 
-    for (const mesh of meshes) {
-      mesh.position.set(place.x, getHeight(place.x, place.z), place.z);
-      mesh.setEnabled(false);
-    }
-
-    return meshes;
-  });
-  glowingMeshes = level.spread.length === 0 ? [] : [heatMaterial, crackMaterial].map((material) => {
-    const mesh = BABYLON.MeshBuilder.CreateGround("glowing square", { width: 0.98, height: 0.98 }, scene);
+  lavaPools = isLava ? findFlatAreas().map(makeLavaPool) : [];
+  drawnLava = null;
+  flowAge = null;
+  glowingArea = null;
+  glowingMeshes = !isLava ? [] : [heatMaterial, crackMaterial].map((material) => {
+    // drawSpread makes it as big as the patch.
+    const mesh = BABYLON.MeshBuilder.CreateGround("glowing patch", { width: 1, height: 1 }, scene);
 
     mesh.material = material;
     mesh.setEnabled(false);
 
     return mesh;
   });
-  obstacleMeshes.push(...lavaMeshes.flat(), ...glowingMeshes);
+  obstacleMeshes.push(...lavaPools.flatMap(({ rim, lava }) => [rim, lava]), ...glowingMeshes);
 }
 
-// Paints what lies on a glowing square: cracks from its middle to its edges, or a soft light.
-function makeSpreadMaterial(name, paint) {
-  const size = 128;
-  const texture = new BABYLON.DynamicTexture(name, size, scene, true);
+// Paints what lies on a glowing patch of so many squares: cracks from its middle to its edges, or a
+// soft light.
+function makeSpreadMaterial(name, paint, width, height) {
+  const size = 128; // For each square.
+  const texture = new BABYLON.DynamicTexture(name, { width: width * size, height: height * size }, scene, true);
   const pen = texture.getContext();
   const material = makeGlowingMaterial(name);
 
-  pen.setTransform(size, 0, 0, size, 0, 0); // 1 is the whole square.
-  pen.clearRect(0, 0, 1, 1);
-  paint(pen);
+  pen.setTransform(size, 0, 0, size, 0, 0); // 1 is a square.
+  pen.clearRect(0, 0, width, height);
+  paint(pen, width, height);
   texture.hasAlpha = true;
   texture.update();
   material.emissiveTexture = texture;
@@ -938,23 +977,24 @@ function makeSpreadMaterial(name, paint) {
   return material;
 }
 
-function paintCracks(pen) {
+function paintCracks(pen, width, height) {
   const luck = makeLuck(5);
-  const cracks = Array.from({ length: 7 }, (_, i) => makeCrack(luck, 0.5, 0.5, (i / 7) * 2 * Math.PI, 3));
+  const pieces = 3 * Math.max(width, height);
+  const cracks = Array.from({ length: 7 }, (_, i) => makeCrack(luck, width / 2, height / 2, (i / 7) * 2 * Math.PI, pieces));
 
   pen.lineJoin = "round";
   cracks.forEach((crack) => drawLine(pen, crack, 0.11, "#240700"));
   cracks.forEach((crack) => drawLine(pen, crack, 0.055, "#ffc04a"));
-  // The edge shows exactly which square it is.
+  // One edge around all of it shows exactly which squares they are.
   pen.lineWidth = 0.09;
   pen.strokeStyle = "#ff9a2a";
-  pen.strokeRect(0.045, 0.045, 0.91, 0.91);
+  pen.strokeRect(0.045, 0.045, width - 0.09, height - 0.09);
 }
 
-function paintHeat(pen) {
+function paintHeat(pen, width, height) {
   pen.fillStyle = "#ff7a14";
-  pen.fillRect(0, 0, 1, 1);
-  drawSpot(pen, 0.5, 0.5, 0.6, "#ffc850ff");
+  pen.fillRect(0, 0, width, height);
+  drawSpot(pen, width / 2, height / 2, 0.6 * Math.max(width, height), "#ffc850ff");
 }
 
 // Makes the portals of this level: a light plate with a rim, and a disc with a swirl that turns
@@ -1083,14 +1123,101 @@ function makeIceBlock() {
   return [finishSolid(ice, iceMaterial)];
 }
 
-// Lava is flat, with a bright rim around it.
-function makeLavaPool(width = OBSTACLE_WIDTH) {
-  const rim = makeLump("rim", 14, width, 0.03, 0.03);
-  const lava = makeLump("lava", 14, width - 0.24, 0.06, 0.03);
+// Makes one pool: a bright rim with the lava in it. Both are a sheet over the whole area that the pool
+// can ever cover. Where there is no lava yet, the sheet is below the ground. shapeLava moves it.
+function makeLavaPool(area) {
+  const [left, top, width, height] = area;
+  const middle = toFloor({ x: left + (width - 1) / 2, y: top + (height - 1) / 2 });
+  const size = {
+    width: width + 1, // Half a square more on each side.
+    height: height + 1,
+    subdivisionsX: (width + 1) * LAVA_POINTS,
+    subdivisionsY: (height + 1) * LAVA_POINTS,
+    updatable: true,
+  };
+  const [rim, lava] = ["rim", "lava"].map((name) => {
+    const mesh = BABYLON.MeshBuilder.CreateGround(name, size, scene);
 
+    mesh.bakeTransformIntoVertices(BABYLON.Matrix.Translation(middle.x, 0, middle.z));
+
+    return mesh;
+  });
+  const points = rim.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+
+  for (let i = 0; i < points.length; i += 3) {
+    points[i + 1] = getHeight(points[i], points[i + 2]);
+  }
   rim.material = rimMaterial;
+  showLavaOn(lava);
 
-  return [rim, showLavaOn(lava)];
+  // points has the ground below each point.
+  return { area, patches: level.spread.filter((patch) => isTouching(patch, area)), rim, lava, points };
+}
+
+// How much of the surroundings of a place is lava, from 0 to 1. At a straight edge it is a half. At a
+// corner it is less, and that makes the corners round. This is for one direction: from start to end.
+function getLavaPart(place, start, end) {
+  const find = (distance) => smooth(distance / (2 * LAVA_ROUND) + 0.5);
+
+  return find(place - start) - find(place - end);
+}
+
+// Gives a pool the shape of these areas, such as [2, 4, 2, 2]. All of them together become one smooth
+// shape, without any line where two of them touch.
+function shapeLava({ area: [left, top, width, height], rim, lava, points }, areas) {
+  const perRow = (width + 1) * LAVA_POINTS + 1;
+  const rows = (height + 1) * LAVA_POINTS + 1;
+  const parts = new Float32Array(perRow * rows);
+
+  for (const [x, y, wide, deep] of areas) {
+    const across = Array.from({ length: perRow }, (_, i) => getLavaPart(left - 0.5 + i / LAVA_POINTS, x, x + wide));
+
+    for (let row = 0; row < rows; row++) {
+      const down = getLavaPart(top - 0.5 + row / LAVA_POINTS, y, y + deep);
+
+      for (let i = 0; down > 0 && i < perRow; i++) {
+        parts[row * perRow + i] += across[i] * down;
+      }
+    }
+  }
+
+  // The rim begins at the ground, a bit inside the edge. The lava begins at the rim, some more inside.
+  // Its height is counted from the rim and not from the ground: only so, the line between them is smooth.
+  const [rimFrom, lavaFrom] = [LAVA_EDGE, LAVA_EDGE + RIM_WIDTH].map((inside) => getLavaPart(inside, 0, 9));
+  const getRim = (part) => Math.min(RIM_HEIGHT, (part - rimFrom) / 6);
+  const getLava = (part) => getRim(part) + Math.min(LAVA_HEIGHT - RIM_HEIGHT, (part - lavaFrom) / 6);
+
+  for (const [mesh, getUp] of [[rim, getRim], [lava, getLava]]) {
+    const places = points.slice();
+
+    for (let i = 0; i < parts.length; i++) {
+      places[3 * i + 1] += getUp(parts[i]);
+    }
+    mesh.updateVerticesData(BABYLON.VertexBuffer.PositionKind, places, true);
+  }
+}
+
+// The part of a patch that the lava has flowed into, from 0 to 1. It comes from where there is lava
+// already. If that is on two opposite sides, it comes from both and meets in the middle.
+function getFlowed(patch, lava, part) {
+  const [x, y, width, height] = patch;
+  const [wide, deep] = [width * part, height * part];
+  const isLavaAt = (area) => lava.some((other) => isOverlapping(area, other));
+  const above = isLavaAt([x, y - 1, width, 1]);
+  const below = isLavaAt([x, y + height, width, 1]);
+
+  if (above && below) {
+    return [[x, y, width, deep / 2], [x, y + height - deep / 2, width, deep / 2]];
+  }
+  if (above || below) {
+    return [[x, above ? y : y + height - deep, width, deep]];
+  }
+
+  return [[isLavaAt([x - 1, y, 1, height]) ? x : x + width - wide, y, wide, height]];
+}
+
+function isOverlapping([x1, y1, width1, height1], [x2, y2, width2, height2]) {
+  return x1 < x2 + width2 && x2 < x1 + width1 && y1 < y2 + height2 && y2 < y1 + height1;
 }
 
 // Lays the painting of lava on a mesh, as seen from above.
@@ -1157,7 +1284,10 @@ function showNewSnake() {
   busyUntil = 0;
   crashStart = null;
   burstStart = null;
+  drawnLava = null; // The pools of this game show at once.
+  flowAge = null;
   foodInMouth = null;
+  meals = [];
   glide = { end: 0, startTime: 0, time: 1, offset: 0 };
   drawnBehind = 0;
   drawnGrowth = 0;
@@ -1182,6 +1312,9 @@ function glideToNextSquare(eaten) {
   drawnGrowth = Math.min(drawnGrowth + 1, MOST_BEHIND);
   path.unshift(makeStop(snake[0], eaten));
   path[0].ring = path[1].ring + (path[0].through ? 2 : 1) * RINGS_PER_SQUARE;
+  if (eaten) {
+    meals.push({ stop: path[0], age: null, time: 0 });
+  }
   // Older squares are only needed for the tail, which is also behind.
   path.length = Math.min(path.length, snake.length + MOST_BEHIND + 1);
   // The picture does what the game did SPARE_TIME ago. So the head is still moving when the next
@@ -1296,6 +1429,10 @@ function moveEverything(time) {
     measureImage(passed * 1000);
   }
   pictureTime += seconds;
+  moveMeals(Math.max(0, passed));
+  if (flowAge !== null) {
+    flowAge += Math.max(0, passed); // The real time too.
+  }
   if (hasMovingScenery()) {
     moveScenery(seconds);
   }
@@ -1307,13 +1444,60 @@ function moveEverything(time) {
   drawPicture();
 
   // After a win, the snake may not stay with its tongue out, so that is finished too.
-  const isUnfinished = drawnBehind > glide.end || pictureTime < busyUntil || (isOver && isFaceMoving) || (!isGolden && glowLight > 0);
+  const isUnfinished = drawnBehind > glide.end || pictureTime < busyUntil || meals.length > 0 || flowAge !== null || (isOver && isFaceMoving) || (!isGolden && glowLight > 0);
 
   if (isUnfinished || (isPlaying && hasMovingScenery())) {
     askForFrame();
   } else {
     lastFrameTime = null;
   }
+}
+
+// Moves the swallowed food on. This uses the real time and not MOST_SCENERY_TIME, so a bulge is never
+// late, also if the picture is slow. In a pause there are no images, so it stands still.
+function moveMeals(seconds) {
+  for (const meal of meals) {
+    if (meal.age !== null) {
+      const hasPopped = meal.age >= meal.time;
+
+      meal.age += seconds;
+      if (!hasPopped && meal.age >= meal.time && !isOver) {
+        playSound("pop");
+      }
+    } else if (isSwallowed(meal.stop)) {
+      meal.age = 0;
+      meal.time = Math.min(BULGE_MOST_TIME, BULGE_TIME + BULGE_TIME_PER_SQUARE * snake.length);
+    }
+  }
+  meals = meals.filter(({ age, time }) => age === null || age < time + POP_TIME);
+}
+
+// How much of the newest piece of the tail is thick, from 0 before the pop to 1.
+function getPopped({ age, time }) {
+  return age === null ? 0 : smooth((age - time) / (POP_TIME * POP_GROWS));
+}
+
+// How long the end of the tail is that is still thin, in squares: one for each food that is not at
+// the tail yet, as far as the snake has grown by it. So the snake is never drawn shorter than it is.
+function getThinLength() {
+  return meals.reduce((length, meal) => {
+    const i = path.indexOf(meal.stop);
+    const grown = i === -1 ? 1 : getGrownPart(i + 1 - drawnGrowth);
+
+    return length + grown * (1 - getPopped(meal));
+  }, 0);
+}
+
+// graphics.js asks this after the end of a game.
+function isFoodMoving() {
+  return meals.length > 0;
+}
+
+// The path forgets its oldest squares, so a square that is not there any more is far behind the head.
+function isSwallowed(stop) {
+  const i = path.indexOf(stop);
+
+  return i === -1 || drawnBehind - i <= SWALLOWED;
 }
 
 // ---- Drawing ----
@@ -1456,34 +1640,113 @@ function getBodyRing(number) {
 
 // Works out these rings again: their middle, their radius and which way they look. body says where
 // the snake is now: see drawBody.
-function placeRings(from, to, { first, last, headAt, tailAt }) {
-  const taper = Math.min(TAIL_LENGTH, tailAt - headAt) || 1;
+function placeRings(from, to, { first, last, headAt, tailAt, thickEnd, bulges }) {
+  const taper = Math.min(TAIL_LENGTH, thickEnd - headAt) || 1;
   let i = 0;
 
   for (let number = from; number >= to; number--) {
     const place = getPlaceOfRing(number, i);
     const at = Math.min(tailAt, Math.max(headAt, place.at));
     const { x, z, sink = 0 } = getPlaceOnPath(at);
-    const thickness = Math.min(1, Math.max(0, tailAt - at) / taper);
-    const radius = mix(TAIL_WIDTH, BODY_WIDTH, thickness) / 2;
+    const thickness = Math.min(1, Math.max(0, thickEnd - at) / taper);
+    const usual = mix(TAIL_WIDTH, BODY_WIDTH, thickness) / 2;
+    // The tip of the tail stays as it is.
+    const swell = Math.min(WIDEST / 2 - usual, Math.max(THINNEST / 2 - usual, getSwell(at, bulges) * smooth(tailAt - at)));
+    const radius = usual + swell;
+    const ground = getHeight(x, z) - sink;
 
     i = place.i;
     // The middle is one radius above the ground, so the snake lies on it.
-    bodyRings[getSlot(number)] = { x, y: getHeight(x, z) + radius - sink, z, radius, forward: null, slope: 0, grown: getGrownLight(at) };
+    bodyRings[getSlot(number)] = { x, y: ground + usual + BULGE_LIFT * swell, z, ground, radius, swell, forward: null, slope: 0, flare: 0, grown: getGrownLight(at) };
   }
 
   // Each ring looks along the line from the ring before it to the ring after it. Slope is
-  // how much the ground goes up on the way.
+  // how much the ground goes up on the way, and flare how much a bulge gets thicker.
   for (let number = from; number >= to; number--) {
     const ring = getBodyRing(number);
     // At rest, the first two rings are at the same place, and the last two too.
     const before = getBodyRing(Math.min(first, number + (number === last ? 2 : 1)));
     const after = getBodyRing(Math.max(last, number - (number === first ? 2 : 1)));
-    const length = Math.hypot(after.x - before.x, after.z - before.z) || 1;
+    const distance = Math.hypot(after.x - before.x, after.z - before.z);
+    // Deep in a portal, many rings are at the same place. Then there is no way to look along.
+    const length = distance > 0.0001 ? distance : 1;
 
     ring.forward = { x: (after.x - before.x) / length, z: (after.z - before.z) / length };
-    ring.slope = (after.y - after.radius - before.y + before.radius) / length;
+    ring.slope = (after.ground - before.ground) / length;
+    ring.flare = (after.swell - before.swell) / length;
   }
+}
+
+// ---- The bulges ----
+
+// Where the bulges are now on the path: at is the middle, reach how far it goes on both sides, and
+// size how high it is: 1 on the way, and about twice as much in the pop. Each goes to where the thin end of the tail begins. In the pop it
+// goes on into the newest piece and bounces there. Below 0, the tail is thinner than usual.
+function getBulges(headAt, thickEnd) {
+  const way = thickEnd - headAt;
+
+  return meals.filter(({ age }) => age !== null).map((meal) => {
+    const { age, time } = meal;
+    const part = Math.min(1, age / time);
+    const reach = Math.min(BULGE_MOST_REACH, Math.max(BULGE_REACH, (way / time) * BULGE_BLUR));
+    const pop = Math.max(0, age - time) / POP_TIME;
+    const popped = getPopped(meal);
+    const bounce = 2 * Math.PI * POP_BOUNCES * pop;
+
+    return {
+      at: Math.max(headAt, headAt + part * way - 0.7 * popped), // Not at the very tip.
+      reach: mix(reach, BULGE_REACH, popped),
+      size: smooth(part / BULGE_FADE) * (Math.cos(bounce) + POP_SIZE * Math.sin(bounce)) * (1 - pop) ** 2,
+    };
+  });
+}
+
+// How much thicker the body is at this place on the path. Two bulges on the same place are not higher
+// than one, so the snake never gets as wide as a square.
+function getSwell(at, bulges) {
+  let most = 0;
+  let least = 0;
+
+  for (const { at: middle, reach, size } of bulges) {
+    const distance = Math.abs(at - middle) / reach;
+
+    if (distance < 1) {
+      const swell = (size * (1 + Math.cos(Math.PI * distance))) / 2;
+
+      most = Math.max(most, swell);
+      least = Math.min(least, swell);
+    }
+  }
+
+  return (most + least) * BULGE_SIZE;
+}
+
+// The rings of each bulge, as [from, to], with two more at both ends, because a ring also looks at the
+// ones next to it.
+function getBulgeParts({ headAt, tailAt, bulges }) {
+  return bulges.map(({ at, reach }) => [
+    Math.ceil(getRingNumber(Math.max(headAt, at - reach))) + 2,
+    Math.floor(getRingNumber(Math.min(tailAt, at + reach))) - 2,
+  ]);
+}
+
+// Returns the same rings, from the first to the last, without any ring twice. All of them are between
+// first and last.
+function joinParts(parts, first, last) {
+  const joined = [];
+  const all = parts.map(([from, to]) => [Math.min(first, from), Math.max(last, to)]).filter(([from, to]) => from >= to);
+
+  for (const [from, to] of all.sort((a, b) => b[0] - a[0])) {
+    const before = joined.at(-1);
+
+    if (before && from >= before[1] - 1) {
+      before[1] = Math.min(before[1], to);
+    } else {
+      joined.push([from, to]);
+    }
+  }
+
+  return joined;
 }
 
 // How wide the light is at this place on the path, from 0 to 1. Right behind the way out of a portal
@@ -1516,22 +1779,29 @@ function placeTip(last) {
 // Moves the body to where the snake is now. If only the scenery has moved, there is nothing to do.
 function drawBody() {
   // Every step and every new game makes a new path[0].
-  if (drawnBody.stop === path[0] && drawnBody.behind === drawnBehind && drawnBody.turn === path[0].turn) {
+  const isStill = drawnBody.stop === path[0] && drawnBody.behind === drawnBehind && drawnBody.turn === path[0].turn;
+
+  if (isStill && meals.length === 0 && drawnBody.bulgeParts.length === 0) {
     return;
   }
 
   const headAt = Math.max(0, drawnBehind);
   const tailAt = Math.min(path.length - 1, headAt + getDrawnLength(drawnGrowth) - 1);
+  const thinLength = getThinLength();
+  const thickEnd = Math.max(headAt, tailAt - thinLength);
   const [headNumber, tailNumber] = [getRingNumber(headAt), getRingNumber(tailAt)];
   // The first ring is exactly at the head and the last one exactly at the tail, wherever that is.
   // All others are at whole numbers.
-  const body = { headAt, tailAt, headNumber, tailNumber, first: Math.floor(headNumber) + 1, last: Math.ceil(tailNumber) - 1 };
+  const body = { headAt, tailAt, thickEnd, headNumber, tailNumber, first: Math.floor(headNumber) + 1, last: Math.ceil(tailNumber) - 1, bulges: getBulges(headAt, thickEnd) };
   const { first, last } = body;
-  // The rings that have changed since the last time: from the first to headEnd, and from tailStart
-  // to the last. The first time, that is all of them.
+  const bulgeParts = getBulgeParts(body);
+  // The rings that have changed since the last time: from the first to headEnd, from tailStart
+  // to the last, and where a bulge is or was. The first time, that is all of them.
   const headEnd = drawnBody.first === undefined ? last : Math.max(last, drawnBody.first - HEAD_RINGS);
-  const tailStart = Math.min(first, last + TAIL_RINGS);
-  const parts = headEnd <= tailStart + 1 ? [[first, last]] : [[first, headEnd], [tailStart, last]];
+  // The thin end can go through a portal too, and that is one square more.
+  const thinRings = thinLength > 0 || drawnBody.thinLength > 0 ? (Math.max(thinLength, drawnBody.thinLength ?? 0) + 1) * RINGS_PER_SQUARE : 0;
+  const tailStart = Math.min(first, last + TAIL_RINGS + Math.ceil(thinRings));
+  const parts = joinParts([[first, headEnd], [tailStart, last], ...bulgeParts, ...(drawnBody.bulgeParts ?? [])], first, last);
 
   parts.forEach(([from, to]) => placeRings(from, to, body));
   placeTip(last);
@@ -1543,7 +1813,7 @@ function drawBody() {
   if (glowLight > 0) {
     drawGlow(parts, body);
   }
-  drawnBody = { stop: path[0], behind: drawnBehind, turn: path[0].turn, first };
+  drawnBody = { stop: path[0], behind: drawnBehind, turn: path[0].turn, first, bulgeParts, thinLength };
 }
 
 // Moves the corners of these rings.
@@ -1551,10 +1821,13 @@ function drawRings(from, to, { first, last, headNumber, tailNumber }) {
   const { positions, normals, uvs } = bodySkin; // Normals: which way the skin faces, for the light.
 
   for (let number = from; number >= to; number--) {
-    const { x, y, z, radius, forward, slope } = getBodyRing(number);
+    const { x, y, z, radius, forward, slope, flare } = getBodyRing(number);
     // On a slope, the ring leans back so that it stays square to the snake.
     const upright = 1 / Math.hypot(1, slope);
     const lean = slope * upright;
+    // Where a bulge gets thicker, the skin does not only look away from the middle, but also back.
+    const outward = 1 / Math.hypot(1, flare);
+    const back = flare * outward;
     // The first and the last rings are not at a whole number, so the scales are not either.
     const aside = number === first ? first - headNumber : number <= last ? last - tailNumber : 0;
 
@@ -1569,6 +1842,11 @@ function drawRings(from, to, { first, last, headNumber, tailNumber }) {
         positions[i] = x + normals[i] * radius;
         positions[i + 1] = y + normals[i + 1] * radius;
         positions[i + 2] = z + normals[i + 2] * radius;
+        if (flare !== 0) {
+          normals[i] = normals[i] * outward - forward.x * upright * back;
+          normals[i + 1] = normals[i + 1] * outward - lean * back;
+          normals[i + 2] = normals[i + 2] * outward - forward.z * upright * back;
+        }
         uvs[j] = (slot + aside) / RINGS_PER_SQUARE;
         i += 3;
         j += 2;
@@ -1658,8 +1936,8 @@ function drawGlow(parts, { first, last }) {
 
 // Puts one row of the light over this ring, turned by this angle. In a portal it gets thinner until
 // it is gone, so no light lies between the two portals. Behind the way out it grows again.
-function putGlow(number, { x, y, z, radius, forward, grown }, angle) {
-  const sink = getHeight(x, z) + radius - y; // How far the ring is below the ground.
+function putGlow(number, { x, z, ground, radius, forward, grown }, angle) {
+  const sink = getHeight(x, z) - ground; // How far the ring is below the ground.
   const reach = (radius + GLOW_REACH) * Math.max(0, 1 - 2 * Math.max(0, sink)) * grown;
   const [cos, sin] = [Math.cos(angle) * reach, Math.sin(angle) * reach];
   const [sideX, sideZ] = [forward.z * cos + forward.x * sin, forward.z * sin - forward.x * cos];
@@ -1863,24 +2141,69 @@ function drawPortals() {
   });
 }
 
-// Shows the squares that are lava now, and the one that glows. It gets brighter and brighter, and
-// in the last second it flashes. During a boost and while it has to wait, it stays the same.
-function drawSpread() {
-  if (lavaMeshes.length === 0) {
+// Shows the lava that is there now. It flows into its newest patch, and that only takes a moment. For
+// the rules, all of the patch is lava at once.
+function drawLava() {
+  if (lavaCount !== drawnLava) {
+    flowAge = lavaCount === drawnLava + 1 && drawnLava !== null ? 0 : null;
+  } else if (flowAge === null) {
     return;
   }
 
-  lavaMeshes.forEach((meshes, i) => meshes.forEach((mesh) => mesh.setEnabled(i < lavaCount)));
-  glowingMeshes.forEach((mesh) => mesh.setEnabled(glowing !== null));
-  if (glowing) {
-    const { x, z } = toFloor(glowing);
+  const flowed = flowAge === null ? 1 : Math.min(1, flowAge / FLOW_TIME);
+  const lava = level.spread.slice(0, lavaCount);
+  const newest = lava.at(-1);
+
+  for (const pool of lavaPools) {
+    if (flowAge !== null && !pool.patches.includes(newest)) {
+      continue; // Nothing has changed there.
+    }
+
+    const areas = [...level.blocks.map(([x, y]) => [x, y, BLOCK_SIZE, BLOCK_SIZE]), ...lava].filter((area) => isOverlapping(area, pool.area));
+
+    if (flowed < 1) {
+      areas.pop();
+      areas.push(...getFlowed(newest, areas, smooth(flowed)));
+    }
+    shapeLava(pool, areas);
+  }
+  drawnLava = lavaCount;
+  if (flowed === 1) {
+    flowAge = null;
+  }
+}
+
+// Shows the lava and the patch that glows. It gets brighter and brighter, and in the last second it
+// flashes. During a boost and while it has to wait, it stays the same.
+function drawSpread() {
+  if (lavaPools.length === 0) {
+    return;
+  }
+
+  drawLava();
+  // The heat stays until the lava has flowed over it, also if the next patch glows already.
+  const area = flowAge === null ? glowing?.area ?? null : level.spread[lavaCount - 1];
+
+  glowingMeshes.forEach((mesh) => mesh.setEnabled(area !== null));
+  if (area && area !== glowingArea) {
+    const [left, top, width, height] = area;
+    const { x, z } = toFloor({ x: left + (width - 1) / 2, y: top + (height - 1) / 2 });
+
+    [heatMaterial, crackMaterial] = glowMaterials[`${width}x${height}`];
+    glowingMeshes.forEach((mesh, i) => {
+      mesh.material = [heatMaterial, crackMaterial][i];
+      mesh.scaling.set(width - 0.02, 1, height - 0.02);
+      mesh.position.set(x, getHeight(x, z) + 0.03 + 0.02 * i, z);
+    });
+  }
+  glowingArea = area;
+  if (glowing && area === glowing.area) {
     // It turns at a step, so it can be a bit late. At the end of a game its time stops.
     const left = isOver ? Math.max(SPREAD_WARNING, glowing.left) : Math.max(0, getSpreadTimeLeft());
     const heat = 1 - left / SPREAD_TIME; // From 0 to 1.
     const warned = Math.max(0, 1 - left / SPREAD_WARNING);
     const flash = 0.15 + 0.85 * Math.abs(Math.cos(Math.PI * WARNING_COUNT * warned));
 
-    glowingMeshes.forEach((mesh, i) => mesh.position.set(x, getHeight(x, z) + 0.03 + 0.02 * i, z));
     heatMaterial.alpha = (0.25 + 0.75 * heat) * flash;
     crackMaterial.alpha = 0.85 + 0.15 * heat;
   }

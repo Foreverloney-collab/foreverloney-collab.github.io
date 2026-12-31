@@ -11,6 +11,9 @@ const ROUND_KEY = "snake-3d-round";
 const OVER_KEY = "snake-3d-round-over"; // When the latest saved round was over.
 const COPY_NAME = "snake-3d-saves";
 const ROUND_VERSION = 1; // Make it higher if an older round can no longer be read.
+// The same for a level where lava spreads. In version 1.1 of the game, which had 1 here, the lava spread
+// to other squares. So the rounds of all other levels can still go on, also after an update or an undo.
+const SPREAD_VERSION = 2;
 
 let copyState = canSave ? "opening" : "none"; // Then "works" or "failed". Only a website has a copy.
 let copyBase = null; // The database with the copy.
@@ -23,6 +26,7 @@ let savedRound = null; // The round as it was saved last, or null.
 let roundChangedAt = 0; // When a round was saved or taken away last, on the clock of the phone.
 let isJustOpened = true; // The player has not chosen anything yet, so the copy may still bring a round back.
 let hasAskedToKeep = false;
+let isRoundReplaced = false; // The player sees why a round from before cannot go on.
 
 // ---- The first place ----
 
@@ -132,7 +136,7 @@ function useCopy(copy) {
     openRound(round);
   } else if (savedRound && copy.round === null && copy.roundChangedAt > savedRound.at) {
     chooseLevel(LEVELS.findLast(isOpen)); // That round was over already.
-  } else if (!isRunning() && LEVELS.map(isOpen).join() !== before) {
+  } else if (!isRunning() && !isRoundReplaced && LEVELS.map(isOpen).join() !== before) {
     chooseLevel(LEVELS.findLast(isOpen));
   }
 }
@@ -195,6 +199,8 @@ function putCopy() {
 
 // ---- The round ----
 
+const getRoundVersion = (item) => (item.spread.length > 0 ? SPREAD_VERSION : ROUND_VERSION);
+
 const getWayName = (way) => Object.keys(DIRECTIONS).find((name) => DIRECTIONS[name].x === way?.x && DIRECTIONS[name].y === way?.y) ?? null;
 
 // Saves the running round exactly as it is. All times are how long something still takes, because the
@@ -207,7 +213,7 @@ function saveRound(at = Date.now()) {
   const now = isPaused ? pauseStart : performance.now();
 
   savedRound = {
-    version: ROUND_VERSION,
+    version: getRoundVersion(level),
     at,
     level: level.id,
     snake: snake.map(({ x, y, through }) => (through ? { x, y, through: getWayName(through) } : { x, y })),
@@ -219,7 +225,7 @@ function saveRound(at = Date.now()) {
     landingSteps,
     landedFor: landingStart === null ? null : now - landingStart,
     lavaCount,
-    glowing: glowing && { x: glowing.x, y: glowing.y, endsIn: glowing.ends - now, left: glowing.left, isWaiting: glowing.isWaiting },
+    glowing: glowing && { endsIn: glowing.ends - now, left: glowing.left, isWaiting: glowing.isWaiting },
     foodsEaten,
     direction: getWayName(direction),
     nextTurns: nextTurns.map(getWayName),
@@ -265,11 +271,12 @@ function loadRound() {
   }
 }
 
-// Returns the round if everything in it is possible, and null if not.
+// Returns the round if everything in it is possible, and null if not. With isOldLava, the round is from
+// before the lava spread as it does now.
 function readRound(round) {
   const item = LEVELS.find(({ id }) => id === round?.level);
 
-  if (!item || !Number.isFinite(round.at) || round.version !== ROUND_VERSION || !Array.isArray(round.snake) || !Array.isArray(round.nextTurns)) {
+  if (!item || !Number.isFinite(round.at) || ![ROUND_VERSION, getRoundVersion(item)].includes(round.version) || !Array.isArray(round.snake) || !Array.isArray(round.nextTurns)) {
     return null;
   }
 
@@ -277,9 +284,11 @@ function readRound(round) {
   const isTime = (time) => Number.isFinite(time) && Math.abs(time) <= 60000;
   const isSquare = (square) => isCount(square?.x, BOARD_SIZE - 1) && isCount(square.y, BOARD_SIZE - 1);
   const isWay = (name) => Object.hasOwn(DIRECTIONS, name);
-  const isBlocked = ({ x, y }) =>
-    item.blocks.some(([left, top]) => x >= left && x < left + BLOCK_SIZE && y >= top && y < top + BLOCK_SIZE) ||
-    item.spread.slice(0, round.lavaCount).some(([lavaX, lavaY]) => x === lavaX && y === lavaY);
+  // Before the lava began to spread, there is no difference.
+  const isOldLava = round.version !== getRoundVersion(item) && (round.lavaCount !== 0 || Boolean(round.glowing));
+  const isBlocked = (square) =>
+    item.blocks.some((block) => isInBlock(square, block)) ||
+    (!isOldLava && item.spread.slice(0, round.lavaCount).some((area) => isInArea(square, area)));
   const { snake: squares, food: apple, goldenApple: golden, glowing: glow } = round;
   const all = [...squares, apple, golden].filter(Boolean);
 
@@ -292,7 +301,7 @@ function readRound(round) {
     (apple || golden) &&
     ["apple", "cherries"].includes(round.foodKind) &&
     (!golden || isTime(golden.left)) &&
-    (!glow || (isSquare(glow) && isTime(glow.endsIn) && isTime(glow.left))) &&
+    (!glow || (round.lavaCount < item.spread.length && isTime(glow.endsIn) && isTime(glow.left))) &&
     [round.boostLeft, round.landedFor].every((time) => time === null || isTime(time)) &&
     isTime(round.timeLeft) &&
     isCount(round.landingSteps, LANDING_STEPS) &&
@@ -306,13 +315,28 @@ function readRound(round) {
     (isWay(round.direction) || (round.direction === null && round.nextTurns.length > 0)) &&
     typeof round.news === "string";
 
-  return isRight ? round : null;
+  return isRight ? { ...round, isOldLava } : null;
+}
+
+// Tells the player why a round from before cannot go on, and has a new one ready in the same level.
+function replaceRound(round) {
+  // The copy may not bring this round back. But if it has a newer one, that one still opens.
+  store(OVER_KEY, Math.max(loadOverTime(), round.at));
+  score = round.score;
+  updateBestScore(); // Only does something if the best score got lost and the round did not.
+  startNewGame();
+  isRoundReplaced = true;
+  showPanel("start reopened", "New lava!", `The lava in ${level.name} is new, so your last round cannot go on. Your best scores and levels are safe.`, "Play");
 }
 
 // Shows a saved round just as it was, in a pause. The player can go on with it or start a new one.
 function openRound(round) {
   savedRound = null; // An older one is not over, but this one takes its place.
   chooseLevel(LEVELS.find(({ id }) => id === round.level));
+  if (round.isOldLava) {
+    replaceRound(round);
+    return;
+  }
 
   const now = performance.now();
 
@@ -326,8 +350,7 @@ function openRound(round) {
   landingStart = round.landedFor === null ? null : now - round.landedFor;
   lavaCount = round.lavaCount;
   glowing = round.glowing && {
-    x: round.glowing.x,
-    y: round.glowing.y,
+    area: level.spread[lavaCount],
     ends: now + round.glowing.endsIn,
     left: round.glowing.left,
     isWaiting: Boolean(round.glowing.isWaiting),
